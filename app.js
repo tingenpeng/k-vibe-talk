@@ -423,6 +423,20 @@ function renderSceneWorkspace(container, scene) {
         </div>
       </div>
 
+      ${scene.curriculumMeta ? `
+        <div class="bg-cream/90 rounded-2xl p-3 border border-oat/80 space-y-2">
+          <div class="text-[11px] font-bold text-espresso flex items-center gap-1.5">
+            <span>📚 對齊教材級數：</span>
+            <span class="text-rose-700">${escapeHtml(scene.curriculumMeta.level)}</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            ${(scene.curriculumMeta.grammarPoints || []).map(gp => `
+              <span class="px-2 py-0.5 rounded-lg bg-white border border-oat text-[11px] font-medium text-mocha">${escapeHtml(gp)}</span>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+
       <!-- 4 步驟進度條 -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
         ${stepsMeta.map(st => {
