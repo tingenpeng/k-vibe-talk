@@ -33,15 +33,19 @@ const state = {
 
   // Tab 2（🧠 造句自救：半吊子自救實戰演練）
   builderSubTab: 'formulas',   // 'formulas' | 'practice'
+  builderActivePackId: 'bbq',  // 'bbq' | 'pharmacy' | 'cafe' | 'soup' | 'shopping' | 'olive' | 'clinic'
+  builderVocabRevealed: {},    // { [vocabId]: true }
+  builderVocabRevealAll: false,
   builderSampleIdx: {},        // { [formulaId]: number }
   builderPracticeMode: 'chunks', // 'chunks' | 'blind'
   builderVerbChallenge: false, // 是否開啟「進階：動詞變形也要自己選」
+  builderPackFilter: 'all',    // 'all' | packId
   builderFormulaFilter: 'all', // 'all' | formulaId
   builderQueue: [],
   builderIndex: 0,
   builderPoolChunks: [],       // [{ uid, text }]
   builderSelectedUids: [],     // [uid]
-  builderHintVisible: false,
+  builderHintLevel: 0,         // 0:隱藏 | 1:只看骨架 | 2:看骨架＋零件
   builderVerbAnswerPicked: null,
   builderCheckState: null,     // null | 'correct' | 'wrong' | 'revealed'
   builderBlindRevealed: false,
@@ -1044,7 +1048,7 @@ function renderStep4Vocab(scene) {
 
 // ==================== 分頁 2：🧠 造句自救（半吊子自救實戰演練） ====================
 function getBuilderData() {
-  return window.KVIBE_BUILDER || { title: '🧠 半吊子自救實戰演練', subtitle: '', formulas: [], drills: [] };
+  return window.KVIBE_BUILDER || { title: '🧠 半吊子自救實戰演練', subtitle: '', scenePacks: [], formulas: [], drills: [] };
 }
 
 function getChunkStyleClass(role) {
@@ -1053,13 +1057,38 @@ function getChunkStyleClass(role) {
   return 'bg-sage-50 border-sage-200 text-sage-700';
 }
 
+function selectBuilderPack(packId) {
+  state.builderActivePackId = packId;
+  renderBuilderView();
+}
+
+function toggleMiniVocabFlip(vocabId, krText) {
+  const isNowOpen = !state.builderVocabRevealed[vocabId];
+  state.builderVocabRevealed[vocabId] = isNowOpen;
+  if (isNowOpen && krText) {
+    speakKorean(krText);
+  }
+  renderBuilderView();
+}
+
+function toggleAllMiniVocab(packId) {
+  const pack = (getBuilderData().scenePacks || []).find(p => p.id === packId);
+  if (!pack || !Array.isArray(pack.miniVocab)) return;
+  const isAllCurrentlyOpen = pack.miniVocab.every(v => Boolean(state.builderVocabRevealed[v.id]));
+  const nextState = !isAllCurrentlyOpen;
+  pack.miniVocab.forEach(v => {
+    state.builderVocabRevealed[v.id] = nextState;
+  });
+  renderBuilderView();
+}
+
 function switchBuilderSubTab(subTab) {
   state.builderSubTab = subTab;
   if (
     subTab === 'practice' &&
     (state.builderQueue.length === 0 || state.builderIndex >= state.builderQueue.length)
   ) {
-    initBuilderPractice(state.builderFormulaFilter || 'all', true);
+    initBuilderPractice({ packFilter: state.builderPackFilter || 'all', formulaFilter: state.builderFormulaFilter || 'all' }, true);
   }
   renderBuilderView();
 }
@@ -1073,9 +1102,16 @@ function selectBuilderSample(formulaId, idx) {
   renderBuilderView();
 }
 
+function startBuilderPackDrill(packId = 'all') {
+  state.builderSubTab = 'practice';
+  initBuilderPractice({ packFilter: packId, formulaFilter: 'all' }, true);
+  renderBuilderView();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 function startBuilderDrill(formulaFilter = 'all') {
   state.builderSubTab = 'practice';
-  initBuilderPractice(formulaFilter, true);
+  initBuilderPractice({ packFilter: 'all', formulaFilter }, true);
   renderBuilderView();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -1092,8 +1128,8 @@ function toggleBuilderVerbChallenge() {
   renderBuilderView();
 }
 
-function toggleBuilderHint() {
-  state.builderHintVisible = !state.builderHintVisible;
+function cycleBuilderHint() {
+  state.builderHintLevel = (state.builderHintLevel + 1) % 3;
   renderBuilderView();
 }
 
@@ -1109,7 +1145,7 @@ function shuffleArray(arr) {
 function resetBuilderQuestionUi() {
   const q = state.builderQueue[state.builderIndex];
   state.builderSelectedUids = [];
-  state.builderHintVisible = false;
+  state.builderHintLevel = 0;
   state.builderVerbAnswerPicked = null;
   state.builderCheckState = null;
   state.builderBlindRevealed = false;
@@ -1124,19 +1160,35 @@ function resetBuilderQuestionUi() {
   }
 }
 
-function initBuilderPractice(formulaFilter = 'all', keepTab = true) {
+function initBuilderPractice(opts = 'all', keepTab = true) {
   const allDrills = getBuilderData().drills || [];
+  let packFilter = 'all';
+  let formulaFilter = 'all';
+  if (typeof opts === 'string') {
+    formulaFilter = opts;
+  } else if (opts && typeof opts === 'object') {
+    packFilter = opts.packFilter || 'all';
+    formulaFilter = opts.formulaFilter || 'all';
+  }
+
+  state.builderPackFilter = packFilter;
   state.builderFormulaFilter = formulaFilter;
   let selected = [];
 
-  if (formulaFilter === 'all') {
-    // 優先抽入尚未掌握的題目，每次固定 5 題短回合
+  if (formulaFilter !== 'all') {
+    selected = allDrills.filter(d => d.formulaId === formulaFilter);
+  } else if (packFilter !== 'all') {
+    selected = allDrills.filter(d => d.packId === packFilter);
+    if (packFilter === 'bbq' && selected.length > 5) {
+      const unmastered = shuffleArray(selected.filter(d => !state.builderStats.masteredIds.includes(d.id)));
+      const mastered = shuffleArray(selected.filter(d => state.builderStats.masteredIds.includes(d.id)));
+      selected = [...unmastered, ...mastered].slice(0, 5);
+    }
+  } else {
+    // 全場景隨機 5 題短回合（優先未掌握題目）
     const unmastered = shuffleArray(allDrills.filter(d => !state.builderStats.masteredIds.includes(d.id)));
     const mastered = shuffleArray(allDrills.filter(d => state.builderStats.masteredIds.includes(d.id)));
     selected = [...unmastered, ...mastered].slice(0, 5);
-  } else {
-    // 指定單一公式：照「1 熟句 + 3 延伸」順序一次練透
-    selected = allDrills.filter(d => d.formulaId === formulaFilter);
   }
 
   state.builderQueue = selected;
@@ -1276,7 +1328,7 @@ function renderBuilderView() {
         <button onclick="switchBuilderSubTab('formulas')" class="py-2 px-3 rounded-xl text-xs font-bold transition ${
           state.builderSubTab === 'formulas' ? 'bg-white text-espresso shadow-xs' : 'text-mocha hover:text-espresso'
         }">
-          📐 1. 看懂 4 條萬用骨架
+          📐 1. 選場景學骨架＋少量單字
         </button>
         <button onclick="switchBuilderSubTab('practice')" class="py-2 px-3 rounded-xl text-xs font-bold transition ${
           state.builderSubTab === 'practice' ? 'bg-rose-500 text-white shadow-xs' : 'text-mocha hover:text-espresso'
@@ -1288,7 +1340,87 @@ function renderBuilderView() {
   `;
 
   if (state.builderSubTab === 'formulas') {
-    const formulasHtml = (data.formulas || []).map(f => {
+    const packs = data.scenePacks || [];
+    const activePack = packs.find(p => p.id === state.builderActivePackId) || packs[0];
+    const packFormulas = activePack
+      ? (data.formulas || []).filter(f => (activePack.formulaIds || []).includes(f.id))
+      : data.formulas || [];
+    const packDrillCount = activePack
+      ? (data.drills || []).filter(d => d.packId === activePack.id).length
+      : 0;
+
+    const packTabsHtml = `
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+        ${packs.map(p => `
+          <button onclick="selectBuilderPack('${p.id}')" class="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+            activePack && activePack.id === p.id
+              ? 'bg-espresso text-white border-espresso shadow-xs'
+              : 'bg-white text-mocha border-oat hover:border-rose-300 hover:text-espresso'
+          }">
+            <span>${p.icon}</span>
+            <span>${escapeHtml(p.name)}</span>
+          </button>
+        `).join('')}
+      </div>
+    `;
+
+    const packBannerHtml = activePack ? `
+      <div class="bg-white rounded-3xl border border-oat p-4 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
+        <div>
+          <span class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-sage-50 text-sage-700 border border-sage-200">${escapeHtml(activePack.badge)}</span>
+          <p class="text-xs sm:text-sm text-mocha mt-1">${escapeHtml(activePack.intro)}</p>
+        </div>
+        <button onclick="startBuilderPackDrill('${activePack.id}')" class="shrink-0 px-3.5 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold shadow-xs transition">
+          ⚡ 練這場景造句 (${activePack.id === 'bbq' ? '5 題精選' : `${packDrillCount} 題`}) ➔
+        </button>
+      </div>
+    ` : '';
+
+    const isAllPackVocabOpen =
+      activePack &&
+      Array.isArray(activePack.miniVocab) &&
+      activePack.miniVocab.length > 0 &&
+      activePack.miniVocab.every(v => Boolean(state.builderVocabRevealed[v.id]));
+
+    const miniVocabHtml = activePack && Array.isArray(activePack.miniVocab) && activePack.miniVocab.length > 0 ? `
+      <div class="bg-white rounded-3xl border border-oat p-4 sm:p-5 shadow-xs space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-bold text-sm sm:text-base text-espresso">🃏 本場景少量必記詞彙（${activePack.miniVocab.length} 個｜看中文先想韓文）</h3>
+            <p class="text-xs text-mocha">預設蓋住韓文！先想一下怎麼講再點卡片翻牌聽發音，下面造句題全部用這幾個詞。</p>
+          </div>
+          <button onclick="toggleAllMiniVocab('${activePack.id}')" class="px-3 py-1.5 rounded-xl bg-oat hover:bg-stone-200 text-espresso text-xs font-bold transition">
+            ${isAllPackVocabOpen ? '🙈 全部蓋起來考自己' : '👀 全部翻開先混眼熟'}
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+          ${activePack.miniVocab.map(v => {
+            const revealed = Boolean(state.builderVocabRevealed[v.id]);
+            const badgeCls = getChunkStyleClass(v.role);
+            return `
+              <button onclick="toggleMiniVocabFlip('${v.id}', '${escapeQuotes(v.kr)}')" class="text-left rounded-2xl p-3 border-2 transition space-y-1 ${
+                revealed
+                  ? 'bg-white border-rose-300 shadow-xs'
+                  : `${badgeCls} hover:border-rose-300`
+              }">
+                <div class="text-xs font-bold text-espresso leading-snug">${escapeHtml(v.zh)}</div>
+                ${revealed ? `
+                  <div class="pt-1 border-t border-oat/70 space-y-0.5">
+                    <div class="font-kr font-extrabold text-sm text-rose-700">${escapeHtml(v.kr)} 🔊</div>
+                    ${state.showLiaison ? `<div class="font-kr text-[11px] text-rose-600">[ ${escapeHtml(v.liaison)} ]</div>` : ''}
+                  </div>
+                ` : `
+                  <div class="text-[11px] text-mocha font-semibold pt-1">🙈 點翻牌對照</div>
+                `}
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    ` : '';
+
+    const formulasHtml = packFormulas.map(f => {
       const sIdx = state.builderSampleIdx[f.id] || 0;
       const activeSample = f.samples[sIdx] || f.samples[0];
       const formulaDrillCount = (data.drills || []).filter(d => d.formulaId === f.id).length;
@@ -1366,6 +1498,9 @@ function renderBuilderView() {
 
     container.innerHTML = `
       ${headerHtml}
+      ${packTabsHtml}
+      ${packBannerHtml}
+      ${miniVocabHtml}
       <div class="space-y-4">${formulasHtml}</div>
     `;
     return;
@@ -1374,6 +1509,7 @@ function renderBuilderView() {
   // ---------- 子分頁 B：每日 5 題不看稿造句實戰 ----------
   const queue = state.builderQueue || [];
   const total = queue.length;
+  const packs = data.scenePacks || [];
 
   const filterBarHtml = `
     <div class="bg-white rounded-3xl border border-oat p-3.5 space-y-2.5 shadow-xs">
@@ -1396,23 +1532,27 @@ function renderBuilderView() {
             state.builderVerbChallenge
               ? 'bg-rose-100 border-rose-300 text-rose-700'
               : 'bg-cream border-oat text-mocha hover:text-espresso'
-          }" title="在動詞骨架題目（骨架③④）先加考一次動詞原形變形">
+          }" title="在動詞題目先加考一次動詞原形變形">
             ${state.builderVerbChallenge ? '🔥 動詞變形挑戰 ON' : '🔥 進階：自選動詞變形 OFF'}
           </button>
         ` : ''}
       </div>
 
       <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-        <button onclick="startBuilderDrill('all')" class="shrink-0 px-3 py-1 rounded-full text-xs font-bold border transition ${
-          state.builderFormulaFilter === 'all' ? 'bg-espresso text-white border-espresso' : 'bg-cream text-mocha border-oat'
+        <button onclick="startBuilderPackDrill('all')" class="shrink-0 px-3 py-1 rounded-full text-xs font-bold border transition ${
+          state.builderPackFilter === 'all' && state.builderFormulaFilter === 'all'
+            ? 'bg-espresso text-white border-espresso'
+            : 'bg-cream text-mocha border-oat'
         }">
-          🎲 綜合隨機 5 題
+          🎲 全場景隨機 5 題
         </button>
-        ${(data.formulas || []).map((f, idx) => `
-          <button onclick="startBuilderDrill('${f.id}')" class="shrink-0 px-3 py-1 rounded-full text-xs font-bold border transition ${
-            state.builderFormulaFilter === f.id ? 'bg-espresso text-white border-espresso' : 'bg-cream text-mocha border-oat'
+        ${packs.map(p => `
+          <button onclick="startBuilderPackDrill('${p.id}')" class="shrink-0 px-3 py-1 rounded-full text-xs font-bold border transition ${
+            state.builderPackFilter === p.id && state.builderFormulaFilter === 'all'
+              ? 'bg-espresso text-white border-espresso'
+              : 'bg-cream text-mocha border-oat'
           }">
-            骨架 ${idx + 1}：${escapeHtml(f.patternTitle.replace(/[🟦🟧🟩]/g, '').trim())}
+            ${p.icon} ${escapeHtml(p.name)}
           </button>
         `).join('')}
       </div>
@@ -1427,14 +1567,14 @@ function renderBuilderView() {
         <div class="text-5xl">🎉</div>
         <h3 class="font-bold text-xl text-espresso">這一輪不看稿實戰完成！</h3>
         <p class="text-xs sm:text-sm text-mocha max-w-md mx-auto leading-relaxed">
-          你目前已經累計不看稿造出 <strong class="text-rose-600">${totalMastered}</strong> 句實戰韓文！不用背整句、看懂骨架照樣能把「烤肉店熟句」套進完全沒背過的韓國生活新情境。
+          你目前已經累計不看稿造出 <strong class="text-rose-600">${totalMastered}</strong> 句實戰韓文！不用背整句、看懂骨架照樣能把少量單字套進各種韓國現場。
         </p>
         <div class="flex flex-wrap justify-center gap-2 pt-1">
-          <button onclick="startBuilderDrill('${state.builderFormulaFilter}')" class="px-5 py-2.5 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold shadow-sm transition">
-            🔄 再練一輪（5 題）
+          <button onclick="${state.builderFormulaFilter !== 'all' ? `startBuilderDrill('${state.builderFormulaFilter}')` : `startBuilderPackDrill('${state.builderPackFilter}')`}" class="px-5 py-2.5 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold shadow-sm transition">
+            🔄 再練一輪
           </button>
           <button onclick="switchBuilderSubTab('formulas')" class="px-5 py-2.5 rounded-2xl bg-oat hover:bg-stone-200 text-espresso text-xs font-bold transition">
-            📐 回去看 4 條萬用骨架
+            📐 回去翻場景單字與骨架
           </button>
         </div>
       </div>
@@ -1639,13 +1779,17 @@ function renderBuilderView() {
         <div class="text-[11px] font-bold text-mocha">🗣️ 現場遇到這個狀況，你想怎麼講？</div>
         <div class="font-bold text-base sm:text-lg text-espresso">${escapeHtml(q.zhPrompt)}</div>
         <div class="pt-1">
-          <button onclick="toggleBuilderHint()" class="text-xs font-bold text-amber-800 hover:underline">
-            ${state.builderHintVisible ? '🙈 隱藏零件提示' : '💡 想一下卡住？點我看零件提示'}
+          <button onclick="cycleBuilderHint()" class="text-xs font-bold text-amber-800 hover:underline">
+            ${state.builderHintLevel === 0
+              ? '💡 想一下卡住？點我先看「骨架提示」'
+              : state.builderHintLevel === 1
+              ? '🔍 還缺單字？再點一次看「單字零件」'
+              : '🙈 隱藏全部提示'}
           </button>
-          ${state.builderHintVisible ? `
-            <div class="mt-1.5 text-xs bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-amber-950">
-              ${formula ? `<strong>骨架：</strong><span class="font-kr">${escapeHtml(formula.patternTitle)}</span><br>` : ''}
-              <strong>零件：</strong>${escapeHtml(q.hintText)}
+          ${state.builderHintLevel >= 1 ? `
+            <div class="mt-1.5 text-xs bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-amber-950 space-y-1">
+              ${(q.hintPattern || (formula && formula.patternTitle)) ? `<div><strong>骨架：</strong><span class="font-kr">${escapeHtml(q.hintPattern || formula.patternTitle)}</span></div>` : ''}
+              ${state.builderHintLevel >= 2 ? `<div><strong>零件：</strong>${escapeHtml(q.hintText)}</div>` : ''}
             </div>
           ` : ''}
         </div>
