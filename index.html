@@ -107,20 +107,27 @@
     <!-- 分頁 1：🗺️ 場景實戰（首頁列表 / 單一場景 4 步驟實戰室） -->
     <section id="view-scenes" class="view-panel space-y-5"></section>
 
-    <!-- 分頁 2：🆘 現場救急（全文搜尋 / 分類快篩 / 我的收藏 / 一鍵放大出示） -->
+    <!-- 分頁 2：🧠 造句自救（半吊子自救實戰演練：4 骨架積木＋每日 5 題蓋牌造句） -->
+    <section id="view-builder" class="view-panel hidden space-y-4"></section>
+
+    <!-- 分頁 3：🆘 現場救急（全文搜尋 / 分類快篩 / 我的收藏 / 一鍵放大出示） -->
     <section id="view-sos" class="view-panel hidden space-y-4"></section>
 
-    <!-- 分頁 3：⚡ 聽力快刷（3 分鐘盲聽反應測驗） -->
+    <!-- 分頁 4：⚡ 聽力快刷（3 分鐘盲聽反應測驗） -->
     <section id="view-drill" class="view-panel hidden space-y-4"></section>
 
   </main>
 
-  <!-- 底部固定 3 分頁導覽列 -->
+  <!-- 底部固定 4 分頁導覽列 -->
   <nav class="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-oat shadow-lg">
-    <div class="max-w-3xl mx-auto grid grid-cols-3 px-2 py-1.5">
+    <div class="max-w-3xl mx-auto grid grid-cols-4 px-1.5 py-1.5">
       <button onclick="switchTab('scenes')" id="nav-scenes" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-2xl text-rose-600 font-bold transition">
         <span class="text-lg leading-none">🗺️</span>
         <span class="text-[11px] mt-1">場景實戰</span>
+      </button>
+      <button onclick="switchTab('builder')" id="nav-builder" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-2xl text-mocha hover:text-espresso font-medium transition">
+        <span class="text-lg leading-none">🧠</span>
+        <span class="text-[11px] mt-1">造句自救</span>
       </button>
       <button onclick="switchTab('sos')" id="nav-sos" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-2xl text-mocha hover:text-espresso font-medium transition">
         <span class="text-lg leading-none">🆘</span>
@@ -149,8 +156,9 @@
   </div>
 
   <!-- 模組化資料與主程式 -->
-  <script src="data/registry.js?v=20261217_v5"></script>
-  <script src="data/scene_bbq.js?v=20261217_v5"></script>
-  <script src="app.js?v=20261217_v5"></script>
+  <script src="data/registry.js?v=20261217_v7"></script>
+  <script src="data/scene_bbq.js?v=20261217_v7"></script>
+  <script src="data/builder_drills.js?v=20261217_v7"></script>
+  <script src="app.js?v=20261217_v7"></script>
 </body>
 </html>

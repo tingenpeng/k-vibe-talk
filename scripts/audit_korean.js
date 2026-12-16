@@ -40,11 +40,18 @@ function loadAllData() {
     vm.runInContext(code, sandbox, { filename: file });
   }
 
+  const builderPath = path.join(DATA_DIR, 'builder_drills.js');
+  if (fs.existsSync(builderPath)) {
+    vm.runInContext(fs.readFileSync(builderPath, 'utf8'), sandbox, { filename: 'builder_drills.js' });
+  }
+
   return {
     sceneFiles,
+    hasBuilder: Boolean(sandbox.window.KVIBE_BUILDER),
     scenes: sandbox.window.KVIBE_SCENES || [],
     survival: sandbox.window.KVIBE_SURVIVAL || [],
-    upcoming: sandbox.window.KVIBE_UPCOMING || []
+    upcoming: sandbox.window.KVIBE_UPCOMING || [],
+    builder: sandbox.window.KVIBE_BUILDER || null
   };
 }
 
@@ -98,14 +105,16 @@ const LIAISON_BLACKLIST = [
 ];
 
 // 中文欄位不允許出現未翻譯韓語文法術語
-const UNTRANSLATED_ZH_TERMS = ['고유어', '한자어', '존댓말', '반말', '받침', '띄어쓰기', '해요체'];
+const UNTRANSLATED_ZH_TERMS = ['고유어', '한자어', '존댓말', '반말', '받침', '띄어쓰기', '해요체', '어간', '모음조화', '불규칙'];
 
 function checkAll() {
-  const { sceneFiles, scenes, survival, upcoming } = loadAllData();
+  const { sceneFiles, hasBuilder, scenes, survival, upcoming, builder } = loadAllData();
   const errors = [];
   const stats = {
     scenes: scenes.length,
     survival: survival.length,
+    builderFormulas: builder && Array.isArray(builder.formulas) ? builder.formulas.length : 0,
+    builderDrills: builder && Array.isArray(builder.drills) ? builder.drills.length : 0,
     listen: 0,
     speak: 0,
     dialogue: 0,
@@ -165,7 +174,12 @@ function checkAll() {
         }
       }
 
-      if (/(?:^|\.)(?:zh|tip|keywordTip|listenTip|feedback|explanation|subtitle|label)$/.test(currentPath)) {
+      if (
+        /(?:^|\.)(?:zh|tip|keywordTip|listenTip|feedback|explanation|subtitle|label|meaning|stepHint|baseZh|zhPrompt|hintText|explain|ruleWhy)$/.test(
+          currentPath
+        ) ||
+        currentPath.includes('.plainRules[')
+      ) {
         for (const term of UNTRANSLATED_ZH_TERMS) {
           if (obj.includes(term)) {
             addError(scopeId, currentPath, '禁止未翻譯韓語術語', `中文說明包含「${term}」於：「${obj}」`);
@@ -200,9 +214,12 @@ function checkAll() {
     }
   }
 
-  // 檢查萬用保命句與預告卡片
+  // 檢查萬用保命句、預告卡片與半吊子造句演練
   scanStrings(survival, 'survival', 'universal');
   scanStrings(upcoming, 'upcoming', 'registry');
+  if (builder) {
+    scanStrings(builder, 'builder', 'builder');
+  }
 
   const seenSceneIds = new Set();
   const globalIds = new Set();
@@ -213,6 +230,21 @@ function checkAll() {
   };
 
   survival.forEach((s, i) => recordId('universal', s.id, `survival[${i}]`));
+  if (builder) {
+    (builder.formulas || []).forEach((f, i) => {
+      recordId('builder', f.id, `formulas[${i}]`);
+      (f.samples || []).forEach((s, si) => recordId('builder', s.id, `formulas[${i}].samples[${si}]`));
+    });
+    (builder.drills || []).forEach((d, i) => {
+      recordId('builder', d.id, `drills[${i}]`);
+      if (!Array.isArray(d.answerChunks) || d.answerChunks.length < 2) {
+        addError('builder', `drills[${i}].answerChunks`, '詞塊不足', '每題至少須有 2 個 answerChunks');
+      }
+      if (d.verbQuiz && (!Array.isArray(d.verbQuiz.options) || !d.verbQuiz.options.includes(d.verbQuiz.answer))) {
+        addError('builder', `drills[${i}].verbQuiz`, '動詞題設定錯誤', 'verbQuiz.options 必須包含 answer');
+      }
+    });
+  }
 
   for (const sc of scenes) {
     const sid = sc.id || 'unknown';
@@ -289,9 +321,9 @@ function checkAll() {
 
   console.log('====================================================');
   console.log('🔍 K-Vibe Talk 教材對齊與嚴格校稿檢查報告');
-  console.log(`📂 已掃描檔案：registry.js, ${sceneFiles.join(', ')}`);
+  console.log(`📂 已掃描檔案：registry.js, ${sceneFiles.join(', ')}${hasBuilder ? ', builder_drills.js' : ''}`);
   console.log(
-    `📊 資料統計：${stats.scenes} 個場景｜保命句 ${stats.survival} 句｜聽力 ${stats.listen} 句｜口說 ${stats.speak} 組｜對話 ${stats.dialogue} 回合｜單字 ${stats.vocab} 個｜快刷 ${stats.drills} 題`
+    `📊 資料統計：${stats.scenes} 個場景｜保命句 ${stats.survival} 句｜造句骨架 ${stats.builderFormulas} 組／演練 ${stats.builderDrills} 題｜聽力 ${stats.listen} 句｜口說 ${stats.speak} 組｜對話 ${stats.dialogue} 回合｜單字 ${stats.vocab} 個｜快刷 ${stats.drills} 題`
   );
   console.log('----------------------------------------------------');
 

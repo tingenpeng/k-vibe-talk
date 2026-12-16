@@ -3,11 +3,12 @@
 const STORAGE_KEYS = {
   PROGRESS: 'kvibe_v2_progress',
   FAVS: 'kvibe_v2_favs',
-  PREFS: 'kvibe_v2_prefs'
+  PREFS: 'kvibe_v2_prefs',
+  BUILDER_STATS: 'kvibe_v2_builder_stats'
 };
 
 const state = {
-  currentTab: 'scenes',        // 'scenes' | 'sos' | 'drill'
+  currentTab: 'scenes',        // 'scenes' | 'builder' | 'sos' | 'drill'
   activeSceneId: null,         // null = 場景首頁；有值 = 進入單一場景實戰室
   activeStep: 1,               // 1:聽懂店員 | 2:必備句型 | 3:雙向對話 | 4:本店單字
 
@@ -30,11 +31,28 @@ const state = {
   dialogueCurrentStep: 1,      // number | string | 'done'
   dialogueHistory: [],         // [{ step, npcKr, npcLiaison, npcZh, userKr, userLiaison, userZh, feedback }]
 
-  // Tab 2（現場救急）搜尋、分類快篩與收藏篩選
-  sosQuery: '',
-  sosFilterKey: 'all',         // 'all' | 'rescue' | 'order' | 'table' | 'pay' | 'vocab' | 'fav'
+  // Tab 2（🧠 造句自救：半吊子自救實戰演練）
+  builderSubTab: 'formulas',   // 'formulas' | 'practice'
+  builderSampleIdx: {},        // { [formulaId]: number }
+  builderPracticeMode: 'chunks', // 'chunks' | 'blind'
+  builderVerbChallenge: false, // 是否開啟「進階：動詞變形也要自己選」
+  builderFormulaFilter: 'all', // 'all' | formulaId
+  builderQueue: [],
+  builderIndex: 0,
+  builderPoolChunks: [],       // [{ uid, text }]
+  builderSelectedUids: [],     // [uid]
+  builderHintVisible: false,
+  builderVerbAnswerPicked: null,
+  builderCheckState: null,     // null | 'correct' | 'wrong' | 'revealed'
+  builderBlindRevealed: false,
+  builderRetriedCount: 0,
+  builderStats: { masteredIds: [], roundsCompleted: 0, streakDays: 0, lastDate: '' },
 
-  // Tab 3（聽力快刷）測驗狀態
+  // Tab 3（現場救急）搜尋、分類快篩與收藏篩選
+  sosQuery: '',
+  sosFilterKey: 'all',         // 'all' | 'survival' | 'rescue' | 'order' | 'table' | 'pay' | 'vocab' | 'fav'
+
+  // Tab 4（聽力快刷）測驗狀態
   drillQueue: [],
   drillIndex: 0,
   drillScore: 0,
@@ -62,9 +80,28 @@ function loadPersistedState() {
       if (typeof prefs.speechSpeed === 'number') state.speechSpeed = prefs.speechSpeed;
       if (typeof prefs.showLiaison === 'boolean') state.showLiaison = prefs.showLiaison;
     }
+
+    const rawBuilder = localStorage.getItem(STORAGE_KEYS.BUILDER_STATS);
+    if (rawBuilder) {
+      const bs = JSON.parse(rawBuilder);
+      if (bs && typeof bs === 'object') {
+        state.builderStats = {
+          masteredIds: Array.isArray(bs.masteredIds) ? bs.masteredIds : [],
+          roundsCompleted: Number(bs.roundsCompleted) || 0,
+          streakDays: Number(bs.streakDays) || 0,
+          lastDate: bs.lastDate || ''
+        };
+      }
+    }
   } catch (e) {
     console.warn('讀取本機進度失敗，將使用預設值', e);
   }
+}
+
+function saveBuilderStats() {
+  try {
+    localStorage.setItem(STORAGE_KEYS.BUILDER_STATS, JSON.stringify(state.builderStats));
+  } catch (e) {}
 }
 
 function saveProgress() {
@@ -279,6 +316,9 @@ function switchTab(tabId) {
   if (tabId === 'drill' && state.drillQueue.length === 0) {
     initDrillSession();
   }
+  if (tabId === 'builder' && state.builderQueue.length === 0) {
+    initBuilderPractice('all', false);
+  }
 
   renderCurrentTab();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -286,6 +326,7 @@ function switchTab(tabId) {
 
 function renderCurrentTab() {
   if (state.currentTab === 'scenes') renderScenesView();
+  else if (state.currentTab === 'builder') renderBuilderView();
   else if (state.currentTab === 'sos') renderSosView();
   else if (state.currentTab === 'drill') renderDrillView();
 }
@@ -1001,7 +1042,621 @@ function renderStep4Vocab(scene) {
   `;
 }
 
-// ==================== 分頁 2：現場救急（保命句＋全場景句型＋單字全文搜尋） ====================
+// ==================== 分頁 2：🧠 造句自救（半吊子自救實戰演練） ====================
+function getBuilderData() {
+  return window.KVIBE_BUILDER || { title: '🧠 半吊子自救實戰演練', subtitle: '', formulas: [], drills: [] };
+}
+
+function getChunkStyleClass(role) {
+  if (role === 'noun') return 'bg-sky-50 border-sky-200 text-sky-900';
+  if (role === 'verb') return 'bg-amber-50 border-amber-300 text-amber-950';
+  return 'bg-sage-50 border-sage-200 text-sage-700';
+}
+
+function switchBuilderSubTab(subTab) {
+  state.builderSubTab = subTab;
+  if (
+    subTab === 'practice' &&
+    (state.builderQueue.length === 0 || state.builderIndex >= state.builderQueue.length)
+  ) {
+    initBuilderPractice(state.builderFormulaFilter || 'all', true);
+  }
+  renderBuilderView();
+}
+
+function selectBuilderSample(formulaId, idx) {
+  state.builderSampleIdx[formulaId] = idx;
+  const f = (getBuilderData().formulas || []).find(item => item.id === formulaId);
+  if (f && f.samples[idx]) {
+    speakKorean(f.samples[idx].kr);
+  }
+  renderBuilderView();
+}
+
+function startBuilderDrill(formulaFilter = 'all') {
+  state.builderSubTab = 'practice';
+  initBuilderPractice(formulaFilter, true);
+  renderBuilderView();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function setBuilderPracticeMode(mode) {
+  state.builderPracticeMode = mode;
+  resetBuilderQuestionUi();
+  renderBuilderView();
+}
+
+function toggleBuilderVerbChallenge() {
+  state.builderVerbChallenge = !state.builderVerbChallenge;
+  resetBuilderQuestionUi();
+  renderBuilderView();
+}
+
+function toggleBuilderHint() {
+  state.builderHintVisible = !state.builderHintVisible;
+  renderBuilderView();
+}
+
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function resetBuilderQuestionUi() {
+  const q = state.builderQueue[state.builderIndex];
+  state.builderSelectedUids = [];
+  state.builderHintVisible = false;
+  state.builderVerbAnswerPicked = null;
+  state.builderCheckState = null;
+  state.builderBlindRevealed = false;
+  if (q) {
+    const combined = [...q.answerChunks, ...(q.distractorChunks || [])];
+    state.builderPoolChunks = shuffleArray(combined).map((text, idx) => ({
+      uid: `c_${idx}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      text
+    }));
+  } else {
+    state.builderPoolChunks = [];
+  }
+}
+
+function initBuilderPractice(formulaFilter = 'all', keepTab = true) {
+  const allDrills = getBuilderData().drills || [];
+  state.builderFormulaFilter = formulaFilter;
+  let selected = [];
+
+  if (formulaFilter === 'all') {
+    // 優先抽入尚未掌握的題目，每次固定 5 題短回合
+    const unmastered = shuffleArray(allDrills.filter(d => !state.builderStats.masteredIds.includes(d.id)));
+    const mastered = shuffleArray(allDrills.filter(d => state.builderStats.masteredIds.includes(d.id)));
+    selected = [...unmastered, ...mastered].slice(0, 5);
+  } else {
+    // 指定單一公式：照「1 熟句 + 3 延伸」順序一次練透
+    selected = allDrills.filter(d => d.formulaId === formulaFilter);
+  }
+
+  state.builderQueue = selected;
+  state.builderIndex = 0;
+  state.builderRetriedCount = 0;
+  resetBuilderQuestionUi();
+  if (!keepTab) state.builderSubTab = 'formulas';
+}
+
+function pickBuilderChunk(uid) {
+  if (state.builderCheckState === 'correct' || state.builderCheckState === 'revealed') return;
+  if (!state.builderSelectedUids.includes(uid)) {
+    state.builderSelectedUids.push(uid);
+    state.builderCheckState = null;
+    renderBuilderView();
+  }
+}
+
+function removeBuilderChunk(uid) {
+  if (state.builderCheckState === 'correct' || state.builderCheckState === 'revealed') return;
+  state.builderSelectedUids = state.builderSelectedUids.filter(id => id !== uid);
+  state.builderCheckState = null;
+  renderBuilderView();
+}
+
+function clearBuilderSelected() {
+  if (state.builderCheckState === 'correct' || state.builderCheckState === 'revealed') return;
+  state.builderSelectedUids = [];
+  state.builderCheckState = null;
+  renderBuilderView();
+}
+
+function pickBuilderVerbQuiz(optionText) {
+  const q = state.builderQueue[state.builderIndex];
+  if (!q || !q.verbQuiz) return;
+  state.builderVerbAnswerPicked = optionText;
+  if (optionText === q.verbQuiz.answer) {
+    speakKorean(optionText);
+  }
+  renderBuilderView();
+}
+
+function checkBuilderAnswer() {
+  const q = state.builderQueue[state.builderIndex];
+  if (!q) return;
+
+  const pickedTexts = state.builderSelectedUids
+    .map(uid => (state.builderPoolChunks.find(c => c.uid === uid) || {}).text)
+    .filter(Boolean);
+
+  if (pickedTexts.length === 0) return;
+
+  const isExact = pickedTexts.join(' ') === q.answerChunks.join(' ');
+  if (isExact) {
+    state.builderCheckState = 'correct';
+    recordBuilderMastered(q.id);
+    speakKorean(q.kr);
+  } else {
+    state.builderCheckState = 'wrong';
+  }
+  renderBuilderView();
+}
+
+function revealBuilderChunkAnswer() {
+  const q = state.builderQueue[state.builderIndex];
+  if (!q) return;
+  state.builderCheckState = 'revealed';
+  speakKorean(q.kr);
+  renderBuilderView();
+}
+
+function revealBuilderBlindAnswer() {
+  const q = state.builderQueue[state.builderIndex];
+  if (!q) return;
+  state.builderBlindRevealed = true;
+  speakKorean(q.kr);
+  renderBuilderView();
+}
+
+function recordBuilderMastered(drillId) {
+  if (!state.builderStats.masteredIds.includes(drillId)) {
+    state.builderStats.masteredIds.push(drillId);
+  }
+  saveBuilderStats();
+}
+
+function finishBuilderRoundIfDone() {
+  if (state.builderIndex >= state.builderQueue.length) {
+    state.builderStats.roundsCompleted += 1;
+    const today = new Date().toISOString().slice(0, 10);
+    if (state.builderStats.lastDate !== today) {
+      state.builderStats.streakDays += 1;
+      state.builderStats.lastDate = today;
+    }
+    saveBuilderStats();
+  }
+}
+
+function advanceBuilderNext(mastered = true) {
+  const q = state.builderQueue[state.builderIndex];
+  if (q && mastered) {
+    recordBuilderMastered(q.id);
+  } else if (q && !mastered) {
+    // 😵 卡住了：把這題插回後面第 2 個位置再考一次，確保本輪能脫稿順過
+    state.builderRetriedCount += 1;
+    const insertAt = Math.min(state.builderIndex + 3, state.builderQueue.length);
+    state.builderQueue.splice(insertAt, 0, q);
+  }
+
+  state.builderIndex += 1;
+  finishBuilderRoundIfDone();
+  resetBuilderQuestionUi();
+  renderBuilderView();
+}
+
+function renderBuilderView() {
+  const container = document.getElementById('view-builder');
+  if (!container) return;
+  const data = getBuilderData();
+  const totalMastered = state.builderStats.masteredIds.length;
+  const rounds = state.builderStats.roundsCompleted;
+
+  const headerHtml = `
+    <div class="bg-gradient-to-br from-sky-50 via-cream to-oat p-5 rounded-3xl border border-sky-200/80 shadow-xs space-y-3">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 class="font-bold text-lg sm:text-xl text-espresso">${escapeHtml(data.title)}</h2>
+          <p class="text-xs sm:text-sm text-mocha mt-0.5">${escapeHtml(data.subtitle)}</p>
+        </div>
+        <div class="flex items-center gap-1.5 text-[11px] font-bold">
+          <span class="px-2.5 py-1 rounded-full bg-white border border-oat text-espresso">🗣️ 已脫稿造出 ${totalMastered} 句</span>
+          <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900">🔥 已完成 ${rounds} 輪</span>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 bg-oat/70 p-1 rounded-2xl">
+        <button onclick="switchBuilderSubTab('formulas')" class="py-2 px-3 rounded-xl text-xs font-bold transition ${
+          state.builderSubTab === 'formulas' ? 'bg-white text-espresso shadow-xs' : 'text-mocha hover:text-espresso'
+        }">
+          📐 1. 看懂 4 條萬用骨架
+        </button>
+        <button onclick="switchBuilderSubTab('practice')" class="py-2 px-3 rounded-xl text-xs font-bold transition ${
+          state.builderSubTab === 'practice' ? 'bg-rose-500 text-white shadow-xs' : 'text-mocha hover:text-espresso'
+        }">
+          🎯 2. 每日 5 題不看稿造句
+        </button>
+      </div>
+    </div>
+  `;
+
+  if (state.builderSubTab === 'formulas') {
+    const formulasHtml = (data.formulas || []).map(f => {
+      const sIdx = state.builderSampleIdx[f.id] || 0;
+      const activeSample = f.samples[sIdx] || f.samples[0];
+      const formulaDrillCount = (data.drills || []).filter(d => d.formulaId === f.id).length;
+      return `
+        <article class="bg-white rounded-3xl border border-oat p-4 sm:p-5 shadow-xs space-y-3.5">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <span class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900">${escapeHtml(f.badge)}</span>
+              <h3 class="font-kr font-extrabold text-lg sm:text-xl text-espresso mt-1">${escapeHtml(f.patternTitle)}</h3>
+              <p class="text-xs sm:text-sm font-semibold text-mocha">${escapeHtml(f.meaning)}</p>
+            </div>
+            <button onclick="startBuilderDrill('${f.id}')" class="shrink-0 px-3 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold shadow-xs transition">
+              ⚡ 刷這條公式 (${formulaDrillCount} 題) ➔
+            </button>
+          </div>
+
+          <!-- 3 色積木圖示 -->
+          <div class="flex flex-wrap gap-2">
+            ${f.formulaParts.map(p => `
+              <div class="px-3 py-1.5 rounded-xl border text-xs ${getChunkStyleClass(p.role)}">
+                <span class="font-bold">${escapeHtml(p.label)}</span>
+                <span class="font-kr ml-1 opacity-85">(${escapeHtml(p.example)})</span>
+              </div>
+            `).join('')}
+          </div>
+
+          <!-- 人話口訣 -->
+          <div class="bg-cream rounded-2xl p-3 border border-oat space-y-1 text-xs text-espresso leading-relaxed">
+            ${f.plainRules.map(rule => `<div>💡 ${escapeHtml(rule)}</div>`).join('')}
+          </div>
+
+          <!-- 點積木即時演練變形與發音 -->
+          <div class="space-y-2.5 pt-1">
+            <div class="text-xs font-bold text-mocha">👇 點一個單字／動詞原形，看它怎麼套進骨架並發音：</div>
+            <div class="flex flex-wrap gap-1.5">
+              ${f.samples.map((s, idx) => `
+                <button onclick="selectBuilderSample('${f.id}', ${idx})" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                  sIdx === idx
+                    ? 'bg-espresso text-white border-espresso shadow-xs'
+                    : 'bg-cream text-espresso border-oat hover:border-rose-300'
+                }">
+                  <span class="font-kr">${escapeHtml(s.base)}</span>
+                  <span class="opacity-75 ml-1">${escapeHtml(s.baseZh)}</span>
+                </button>
+              `).join('')}
+            </div>
+
+            ${activeSample ? `
+              <div onclick="speakKorean('${escapeQuotes(activeSample.kr)}')" class="cursor-pointer rounded-2xl bg-gradient-to-br from-cream to-oat/50 border-2 border-rose-200 hover:border-rose-400 p-4 space-y-2.5 transition">
+                <div class="text-[11px] font-bold text-amber-900 bg-amber-100/80 px-2.5 py-1 rounded-lg inline-block">
+                  🔍 ${escapeHtml(activeSample.stepHint)}
+                </div>
+
+                <!-- 拆解色塊 -->
+                <div class="flex flex-wrap items-center gap-1.5">
+                  ${(activeSample.chunks || []).map(ch => `
+                    <span class="px-2.5 py-1 rounded-xl border text-sm font-kr font-extrabold ${getChunkStyleClass(ch.role)}">
+                      ${escapeHtml(ch.kr)}
+                      <span class="block text-[10px] font-sans font-medium opacity-75">${escapeHtml(ch.zh)}</span>
+                    </span>
+                  `).join('<span class="text-mocha font-bold text-xs">+</span>')}
+                </div>
+
+                <div class="pt-1 border-t border-oat/80">
+                  <div class="font-kr font-extrabold text-xl text-espresso">${escapeHtml(activeSample.kr)} <span class="text-sm text-rose-500">🔊</span></div>
+                  ${state.showLiaison ? `<div class="font-kr text-xs text-rose-600 font-semibold mt-0.5">[ ${escapeHtml(activeSample.liaison)} ]</div>` : ''}
+                  <div class="text-xs sm:text-sm font-bold text-mocha mt-1">${escapeHtml(activeSample.zh)}</div>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    container.innerHTML = `
+      ${headerHtml}
+      <div class="space-y-4">${formulasHtml}</div>
+    `;
+    return;
+  }
+
+  // ---------- 子分頁 B：每日 5 題不看稿造句實戰 ----------
+  const queue = state.builderQueue || [];
+  const total = queue.length;
+
+  const filterBarHtml = `
+    <div class="bg-white rounded-3xl border border-oat p-3.5 space-y-2.5 shadow-xs">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 bg-oat/70 p-1 rounded-xl">
+          <button onclick="setBuilderPracticeMode('chunks')" class="px-3 py-1 rounded-lg text-xs font-bold transition ${
+            state.builderPracticeMode === 'chunks' ? 'bg-white text-espresso shadow-xs' : 'text-mocha'
+          }">
+            🧩 模式 A：點詞塊組句
+          </button>
+          <button onclick="setBuilderPracticeMode('blind')" class="px-3 py-1 rounded-lg text-xs font-bold transition ${
+            state.builderPracticeMode === 'blind' ? 'bg-amber-500 text-white shadow-xs' : 'text-mocha'
+          }">
+            🙈 模式 B：純中文脫稿開口
+          </button>
+        </div>
+
+        ${state.builderPracticeMode === 'chunks' ? `
+          <button onclick="toggleBuilderVerbChallenge()" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${
+            state.builderVerbChallenge
+              ? 'bg-rose-100 border-rose-300 text-rose-700'
+              : 'bg-cream border-oat text-mocha hover:text-espresso'
+          }" title="在動詞骨架題目（骨架③④）先加考一次動詞原形變形">
+            ${state.builderVerbChallenge ? '🔥 動詞變形挑戰 ON' : '🔥 進階：自選動詞變形 OFF'}
+          </button>
+        ` : ''}
+      </div>
+
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <button onclick="startBuilderDrill('all')" class="shrink-0 px-3 py-1 rounded-full text-xs font-bold border transition ${
+          state.builderFormulaFilter === 'all' ? 'bg-espresso text-white border-espresso' : 'bg-cream text-mocha border-oat'
+        }">
+          🎲 綜合隨機 5 題
+        </button>
+        ${(data.formulas || []).map((f, idx) => `
+          <button onclick="startBuilderDrill('${f.id}')" class="shrink-0 px-3 py-1 rounded-full text-xs font-bold border transition ${
+            state.builderFormulaFilter === f.id ? 'bg-espresso text-white border-espresso' : 'bg-cream text-mocha border-oat'
+          }">
+            骨架 ${idx + 1}：${escapeHtml(f.patternTitle.replace(/[🟦🟧🟩]/g, '').trim())}
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  `;
+
+  if (total === 0 || state.builderIndex >= total) {
+    container.innerHTML = `
+      ${headerHtml}
+      ${filterBarHtml}
+      <div class="bg-white rounded-3xl border border-oat p-6 sm:p-8 text-center space-y-4 shadow-sm">
+        <div class="text-5xl">🎉</div>
+        <h3 class="font-bold text-xl text-espresso">這一輪不看稿實戰完成！</h3>
+        <p class="text-xs sm:text-sm text-mocha max-w-md mx-auto leading-relaxed">
+          你目前已經累計不看稿造出 <strong class="text-rose-600">${totalMastered}</strong> 句實戰韓文！不用背整句、看懂骨架照樣能把「烤肉店熟句」套進完全沒背過的韓國生活新情境。
+        </p>
+        <div class="flex flex-wrap justify-center gap-2 pt-1">
+          <button onclick="startBuilderDrill('${state.builderFormulaFilter}')" class="px-5 py-2.5 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold shadow-sm transition">
+            🔄 再練一輪（5 題）
+          </button>
+          <button onclick="switchBuilderSubTab('formulas')" class="px-5 py-2.5 rounded-2xl bg-oat hover:bg-stone-200 text-espresso text-xs font-bold transition">
+            📐 回去看 4 條萬用骨架
+          </button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const q = queue[state.builderIndex];
+  const formula = (data.formulas || []).find(f => f.id === q.formulaId);
+  const placedChunks = state.builderSelectedUids
+    .map(uid => state.builderPoolChunks.find(c => c.uid === uid))
+    .filter(Boolean);
+  const remainingChunks = state.builderPoolChunks.filter(c => !state.builderSelectedUids.includes(c.uid));
+
+  const needVerbStep =
+    state.builderPracticeMode === 'chunks' &&
+    state.builderVerbChallenge &&
+    q.verbQuiz &&
+    state.builderVerbAnswerPicked !== q.verbQuiz.answer;
+
+  let bodyHtml = '';
+
+  if (state.builderPracticeMode === 'chunks') {
+    const isFinished = state.builderCheckState === 'correct' || state.builderCheckState === 'revealed';
+    bodyHtml = `
+      ${state.builderVerbChallenge && q.verbQuiz ? `
+        <div class="rounded-2xl bg-amber-50/80 border border-amber-200 p-3.5 space-y-2">
+          <div class="text-xs font-bold text-amber-950">
+            🔥 進階步驟：先把動詞原形 <span class="font-kr text-sm px-1.5 py-0.5 bg-white rounded border border-amber-300">${escapeHtml(q.verbQuiz.base)}</span> 變形好！
+          </div>
+          <div class="flex flex-wrap gap-2">
+            ${q.verbQuiz.options.map(opt => {
+              const picked = state.builderVerbAnswerPicked === opt;
+              const isAns = opt === q.verbQuiz.answer;
+              let cls = 'bg-white border-oat text-espresso hover:border-amber-400';
+              if (picked) {
+                cls = isAns ? 'bg-sage-600 border-sage-600 text-white' : 'bg-rose-500 border-rose-500 text-white';
+              }
+              return `
+                <button onclick="pickBuilderVerbQuiz('${escapeQuotes(opt)}')" class="px-3.5 py-1.5 rounded-xl border text-xs font-kr font-bold transition ${cls}">
+                  ${escapeHtml(opt)}
+                </button>
+              `;
+            }).join('')}
+          </div>
+          ${state.builderVerbAnswerPicked ? `
+            <div class="text-xs font-semibold ${state.builderVerbAnswerPicked === q.verbQuiz.answer ? 'text-sage-700' : 'text-rose-700'}">
+              ${state.builderVerbAnswerPicked === q.verbQuiz.answer ? '✅ 變對了！' : '💡 再想一下口訣：'}${escapeHtml(q.verbQuiz.ruleWhy)}
+            </div>
+          ` : ''}
+        </div>
+      ` : ''}
+
+      <div class="space-y-3 ${needVerbStep ? 'opacity-50 pointer-events-none' : ''}">
+        <div class="text-xs font-bold text-espresso">👇 請依韓文語序，點擊下方詞塊組出整句（已放入的點一下可退回）：</div>
+
+        <!-- 拼句放置區 -->
+        <div class="min-h-[56px] rounded-2xl bg-cream border-2 border-dashed ${
+          state.builderCheckState === 'correct'
+            ? 'border-sage-600 bg-sage-50/70'
+            : state.builderCheckState === 'wrong'
+            ? 'border-rose-400 bg-rose-50/40'
+            : 'border-oat'
+        } p-3 flex flex-wrap items-center gap-2">
+          ${placedChunks.length === 0
+            ? `<span class="text-xs text-mocha">（點下方韓文詞塊，就會照順序排到這裡…）</span>`
+            : placedChunks
+                .map(
+                  c => `
+                <button onclick="removeBuilderChunk('${c.uid}')" class="px-3.5 py-2 rounded-xl bg-white border-2 border-espresso text-espresso font-kr font-bold text-sm shadow-xs hover:bg-rose-50 transition">
+                  ${escapeHtml(c.text)}
+                </button>
+              `
+                )
+                .join('')}
+        </div>
+
+        <!-- 待選詞塊池（含干擾塊） -->
+        <div class="flex flex-wrap gap-2">
+          ${remainingChunks.map(c => `
+            <button onclick="pickBuilderChunk('${c.uid}')" class="px-3.5 py-2 rounded-xl bg-white border border-stone-300 hover:border-rose-400 text-espresso font-kr font-bold text-sm shadow-xs transition">
+              ${escapeHtml(c.text)}
+            </button>
+          `).join('')}
+        </div>
+
+        ${!isFinished ? `
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <button onclick="checkBuilderAnswer()" ${placedChunks.length === 0 ? 'disabled' : ''} class="flex-1 py-2.5 px-4 rounded-xl bg-rose-500 hover:bg-rose-600 disabled:opacity-40 text-white text-xs font-bold shadow-xs transition">
+              ✅ 核對答案
+            </button>
+            <button onclick="clearBuilderSelected()" class="px-3.5 py-2.5 rounded-xl bg-oat hover:bg-stone-200 text-espresso text-xs font-bold transition">
+              清空重排
+            </button>
+          </div>
+        ` : ''}
+
+        ${state.builderCheckState === 'wrong' ? `
+          <div class="rounded-2xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-950 space-y-2">
+            <div>💡 <strong>差一點點！</strong>檢查兩件事：① 韓文把「東西／動作」放前面，「주세요／있어요?／-게요」放最後；② 裡面藏了 1 塊常見陷阱詞塊，點退回換掉試試！</div>
+            <button onclick="revealBuilderChunkAnswer()" class="underline font-bold text-rose-700">
+              👀 還是卡住，直接看答案並記下來
+            </button>
+          </div>
+        ` : ''}
+
+        ${isFinished ? `
+          <div class="rounded-2xl bg-sage-50 border border-sage-200 p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-sage-700">
+                ${state.builderCheckState === 'correct' ? '🎉 拼對了！不看稿也講得出來了' : '📖 記下這組拼法，等下再考一次！'}
+              </span>
+              <div class="flex gap-1.5">
+                <button onclick="speakKorean('${escapeQuotes(q.kr)}')" class="px-2.5 py-1 rounded-lg bg-white border border-sage-200 text-sage-700 text-xs font-bold">🔊</button>
+                <button onclick="speakKorean('${escapeQuotes(q.kr)}', 0.78)" class="px-2.5 py-1 rounded-lg bg-white border border-sage-200 text-espresso text-xs font-bold">🐢 慢</button>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-xl p-3 border border-sage-100">
+              <div class="font-kr font-extrabold text-lg text-espresso">${escapeHtml(q.kr)}</div>
+              ${state.showLiaison ? `<div class="font-kr text-xs text-rose-600 font-semibold mt-0.5">[ ${escapeHtml(q.liaison)} ]</div>` : ''}
+            </div>
+
+            <div class="text-xs text-espresso">💡 ${escapeHtml(q.explain)}</div>
+
+            ${state.builderCheckState === 'correct' ? `
+              <button onclick="advanceBuilderNext(true)" class="w-full py-2.5 rounded-xl bg-espresso text-white text-xs font-bold hover:opacity-90 transition">
+                😎 記住了，進入下一題 ➔
+              </button>
+            ` : `
+              <div class="grid grid-cols-2 gap-2">
+                <button onclick="advanceBuilderNext(false)" class="py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition">
+                  😵 卡住了（等下再考我）
+                </button>
+                <button onclick="advanceBuilderNext(true)" class="py-2.5 rounded-xl bg-espresso hover:opacity-90 text-white text-xs font-bold transition">
+                  💪 看懂了，下一題
+                </button>
+              </div>
+            `}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  } else {
+    // 模式 B：純中文脫稿開口測試
+    bodyHtml = `
+      <div class="space-y-4">
+        ${!state.builderBlindRevealed ? `
+          <div class="rounded-2xl bg-amber-50/70 border-2 border-dashed border-amber-300 p-5 text-center space-y-3">
+            <div class="text-xs font-bold text-amber-900">
+              🙈 純中文脫稿模式：先在心裡或小聲把這句韓文講出來，不要偷看！
+            </div>
+            <button onclick="revealBuilderBlindAnswer()" class="px-5 py-3 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white text-sm font-bold shadow-sm transition">
+              👀 我講完了！掀牌對答案＋🔊 聽音
+            </button>
+          </div>
+        ` : `
+          <div class="rounded-2xl bg-sage-50 border border-sage-200 p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-sage-700">答案核對與連音</span>
+              <div class="flex gap-1.5">
+                <button onclick="speakKorean('${escapeQuotes(q.kr)}')" class="px-2.5 py-1 rounded-lg bg-white border border-sage-200 text-sage-700 text-xs font-bold">🔊 重聽</button>
+                <button onclick="speakKorean('${escapeQuotes(q.kr)}', 0.78)" class="px-2.5 py-1 rounded-lg bg-white border border-sage-200 text-espresso text-xs font-bold">🐢 慢速</button>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-xl p-3.5 border border-sage-100">
+              <div class="font-kr font-extrabold text-xl text-espresso">${escapeHtml(q.kr)}</div>
+              ${state.showLiaison ? `<div class="font-kr text-xs text-rose-600 font-semibold mt-1">[ ${escapeHtml(q.liaison)} ]</div>` : ''}
+            </div>
+
+            <div class="text-xs text-espresso">💡 ${escapeHtml(q.explain)}</div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+              <button onclick="advanceBuilderNext(true)" class="py-3 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-xs font-bold shadow-xs transition">
+                😎 我不看稿講出來了！
+              </button>
+              <button onclick="advanceBuilderNext(false)" class="py-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-xs transition">
+                😵 卡住了（等下再考我）
+              </button>
+            </div>
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  container.innerHTML = `
+    ${headerHtml}
+    ${filterBarHtml}
+
+    <div class="bg-white rounded-3xl border border-oat p-5 shadow-sm space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5">
+          <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700">${escapeHtml(q.sceneTag)}</span>
+          ${formula ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-900 border border-sky-200">${escapeHtml(formula.badge)}</span>` : ''}
+        </div>
+        <span class="text-xs font-bold text-mocha">第 ${state.builderIndex + 1} / ${total} 題</span>
+      </div>
+
+      <div class="rounded-2xl bg-cream border border-oat p-4 space-y-2">
+        <div class="text-[11px] font-bold text-mocha">🗣️ 現場遇到這個狀況，你想怎麼講？</div>
+        <div class="font-bold text-base sm:text-lg text-espresso">${escapeHtml(q.zhPrompt)}</div>
+        <div class="pt-1">
+          <button onclick="toggleBuilderHint()" class="text-xs font-bold text-amber-800 hover:underline">
+            ${state.builderHintVisible ? '🙈 隱藏零件提示' : '💡 想一下卡住？點我看零件提示'}
+          </button>
+          ${state.builderHintVisible ? `
+            <div class="mt-1.5 text-xs bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-amber-950">
+              ${formula ? `<strong>骨架：</strong><span class="font-kr">${escapeHtml(formula.patternTitle)}</span><br>` : ''}
+              <strong>零件：</strong>${escapeHtml(q.hintText)}
+            </div>
+          ` : ''}
+        </div>
+      </div>
+
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+// ==================== 分頁 3：現場救急（保命句＋全場景句型＋單字全文搜尋） ====================
 function getAllSosEntries() {
   const entries = [];
 
