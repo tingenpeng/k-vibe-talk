@@ -81,7 +81,7 @@
         </div>
         <div>
           <h1 class="font-bold text-base sm:text-lg tracking-tight text-espresso leading-tight">K-Vibe Talk</h1>
-          <p class="text-[11px] text-mocha leading-tight">場景閉環實戰韓語</p>
+          <p class="text-[11px] text-mocha leading-tight">粉字為實際嘴巴念法（非拼寫正字）</p>
         </div>
       </button>
 
@@ -91,12 +91,15 @@
           <span id="speedToggleLabel">正常 1.0x</span>
         </button>
 
-        <button id="liaisonToggleBtn" onclick="toggleLiaison()" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-100 text-rose-700 text-xs font-semibold transition" title="顯示或隱藏實際連音念法">
+        <button id="liaisonToggleBtn" onclick="toggleLiaison()" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-100 text-rose-700 text-xs font-semibold transition" title="顯示或隱藏粉字實際連音念法">
           <span id="liaisonToggleLabel">連音 ON</span>
         </button>
       </div>
     </div>
   </header>
+
+  <!-- 語音播報狀態／缺韓語包提示條 -->
+  <div id="ttsStatusToast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-espresso text-white text-xs font-bold shadow-lg pointer-events-none transition"></div>
 
   <!-- 主內容區 -->
   <main class="flex-1 max-w-3xl w-full mx-auto px-4 pt-4 pb-safe">
@@ -104,7 +107,7 @@
     <!-- 分頁 1：🗺️ 場景實戰（首頁列表 / 單一場景 4 步驟實戰室） -->
     <section id="view-scenes" class="view-panel space-y-5"></section>
 
-    <!-- 分頁 2：🆘 現場救急（全文搜尋 / 我的收藏 / 一鍵放大出示） -->
+    <!-- 分頁 2：🆘 現場救急（全文搜尋 / 分類快篩 / 我的收藏 / 一鍵放大出示） -->
     <section id="view-sos" class="view-panel hidden space-y-4"></section>
 
     <!-- 分頁 3：⚡ 聽力快刷（3 分鐘盲聽反應測驗） -->
@@ -130,15 +133,14 @@
     </div>
   </nav>
 
-  <!-- 放大給韓國店員看的大字卡 Modal -->
+  <!-- 放大給韓國店員看的大字卡 Modal（僅顯示正確韓文正字＋中文對照，避免出現口語連音拼法） -->
   <div id="bigCardModal" class="hidden fixed inset-0 z-50 bg-espresso/85 backdrop-blur-sm flex items-center justify-center p-4" onclick="if (event.target === this) closeBigCard();">
     <div class="bg-cream w-full max-w-lg rounded-3xl p-6 sm:p-8 shadow-2xl border border-oat text-center space-y-4">
       <div class="flex items-center justify-between text-xs text-mocha">
         <span id="bigCardContext" class="px-2.5 py-1 rounded-full bg-oat font-semibold">請店員看這句</span>
         <button onclick="closeBigCard()" class="px-3 py-1 rounded-full bg-stone-200 hover:bg-stone-300 text-espresso font-bold">✕ 關閉</button>
       </div>
-      <div id="bigCardKr" class="font-kr font-extrabold text-3xl sm:text-4xl leading-snug text-espresso py-3 break-keep"></div>
-      <div id="bigCardLiaison" class="font-kr text-sm text-rose-600 font-semibold"></div>
+      <div id="bigCardKr" class="font-kr font-extrabold text-3xl sm:text-4xl leading-snug text-espresso py-4 break-keep"></div>
       <div id="bigCardZh" class="text-base sm:text-lg font-bold text-mocha border-t border-oat pt-3"></div>
       <button onclick="speakBigCard()" class="w-full py-3.5 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-bold text-base shadow-sm transition">
         🔊 播放韓語語音給店員聽
@@ -147,8 +149,8 @@
   </div>
 
   <!-- 模組化資料與主程式 -->
-  <script src="data/registry.js?v=20261201_v3"></script>
-  <script src="data/scene_bbq.js?v=20261201_v3"></script>
-  <script src="app.js?v=20261201_v3"></script>
+  <script src="data/registry.js?v=20261217_v5"></script>
+  <script src="data/scene_bbq.js?v=20261217_v5"></script>
+  <script src="app.js?v=20261217_v5"></script>
 </body>
 </html>
